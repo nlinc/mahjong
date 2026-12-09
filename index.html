@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>American Mahjong PWA</title>
-    <link rel="stylesheet" href="style.css?v=25">
+    <link rel="stylesheet" href="style.css?v=26">
     <link rel="manifest" href="manifest.json">
     <link rel="apple-touch-icon" href="icon-192.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -322,13 +322,13 @@
         </div>
 
         <!-- HOW TO PLAY GUIDE OVERLAY -->
-        <div id="guide-overlay" class="overlay hidden">
+        <dialog id="guide-overlay" class="overlay" aria-labelledby="guide-title">
             <div class="guide-modal glass">
                 <div class="modal-header">
-                    <h2>How to Play American Mahjong</h2>
-                    <button type="button" id="btn-close-guide" class="btn-close" aria-label="Close how-to guide">✕</button>
+                    <h2 id="guide-title">How to Play American Mahjong</h2>
+                    <button type="button" id="btn-close-guide" class="btn-close" aria-label="Close how-to guide" autofocus>✕</button>
                 </div>
-                <div class="guide-content">
+                <div class="guide-content" tabindex="0">
                     <h3>The Absolute Basics</h3>
                     <p>American Mahjong is played with 4 players and 152 tiles. The goal is to be the first to build a hand of 14 tiles that matches one of the exact hands on the selected card. This app includes a large original practice card plus a custom-card editor for cards your family owns.</p>
                     
@@ -361,7 +361,7 @@
                     <p>When your hand has 14 tiles matching a pattern on the card, call <strong>MAHJONG</strong>! If you match the hand, you win the round.</p>
                 </div>
             </div>
-        </div>
+        </dialog>
 
         <!-- SETTINGS / SYSTEM MENU OVERLAY -->
         <div id="menu-overlay" class="overlay hidden">
@@ -401,6 +401,6 @@
     </div>
 
     <!-- Scripts -->
-    <script type="module" src="js/app.js?v=24"></script>
+    <script type="module" src="js/app.js?v=25"></script>
 </body>
 </html>

@@ -747,9 +747,15 @@ export function setupMenuOverlay(onRestart, onLeave) {
     }
 }
 export function setupGuideOverlay() {
-    elements.btnViewGuideGame.onclick = () => toggleOverlay(elements.guideOverlay, true);
-    elements.btnOpenGuideLobby.onclick = () => toggleOverlay(elements.guideOverlay, true);
-    document.getElementById('btn-close-guide').onclick = () => toggleOverlay(elements.guideOverlay, false);
+    const guide = elements.guideOverlay;
+    const openGuide = event => {
+        // Safari does not automatically focus a button clicked with a pointer.
+        event.currentTarget.focus({ preventScroll: true });
+        guide.showModal();
+    };
+    elements.btnViewGuideGame.onclick = openGuide;
+    elements.btnOpenGuideLobby.onclick = openGuide;
+    document.getElementById('btn-close-guide').onclick = () => guide.close();
 }
 export function setupCardOverlay() {
     elements.btnViewCard.onclick = () => toggleOverlay(elements.cardOverlay, true);

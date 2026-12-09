@@ -12,7 +12,7 @@ import {
     getTileChar, renderCoPilotSuggestions, clearCoPilotGuidance, resetCoPilotTarget,
     hasPinnedCoPilotTarget,
     renderRoundResult, showCardPattern
-} from './ui.js?v=22';
+} from './ui.js?v=23';
 import {
     createRoom, joinRoom, subscribeToRoom, updateRoom, mutateRoom, leaveRoom, initFirebase
 } from './firebase.js?v=10';
