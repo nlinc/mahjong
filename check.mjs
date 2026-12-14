@@ -318,6 +318,8 @@ try {
     assert(ui.includes("tileEl.setAttribute('title', getTileLabel(tile.suit, tile.val))"), 'Discarded tiles must expose readable tile names');
     assert(ui.includes("winnerName === 'You' ? 'You Win!'") && !ui.includes("`${result.winnerName || 'Player'} Wins!`"), 'Round result must use second-person winner grammar');
     assert(app.includes("elements.roundResultOverlay.classList.add('hidden')") && app.indexOf("switchScreen(elements.lobbyScreen)") < app.lastIndexOf('await leaveRoom'), 'Exit to Lobby must hide the result and switch screens before remote cleanup');
+    assert(app.slice(app.indexOf('function exitToMainLobby()')).includes('toggleOverlay(elements.charlestonOverlay, false)'),
+        'Leaving during the Charleston clears the overlay so the next room can open');
     assert(html.includes('<button type="button" class="copy-hint" id="btn-copy-code" disabled>'), 'Copy Share Link must wait for the room and then be keyboard-accessible');
     assert(html.includes('id="room-share-message" class="room-share-message" role="status"'), 'The room lobby announces clipboard feedback');
     assert(html.includes('<label for="num-blind-count">Tiles to pass blindly:</label>'), 'Blind-pass count must have a programmatic label');
@@ -351,6 +353,59 @@ try {
     assert(invalidCustomRejected, 'Custom notation should reject incomplete hands');
 } catch (e) {
     assert(false, `Expanded card checks failed: ${e.message}`);
+}
+
+// Multiplayer uses the same room transforms for Firestore and local tabs.
+// Exercise them without a network, real browser storage, or Firebase credentials.
+const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+try {
+    const rooms = new Map();
+    globalThis.window = { addEventListener() {} };
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+        getItem: key => rooms.get(key) ?? null,
+        setItem: (key, value) => rooms.set(key, value),
+        removeItem: key => rooms.delete(key)
+    } });
+    const { createRoom, joinRoom, mutateRoom, leaveRoom } = await import('./js/firebase.js');
+    const code = 'TEST1';
+    const room = () => JSON.parse(rooms.get('mahjong_room_' + code) ?? 'null');
+    const host = (await createRoom(code, 'Host')).players[0];
+    const guest = (await joinRoom(code, 'Sam')).players.at(-1);
+    const other = (await joinRoom(code, 'Sam')).players.at(-1);
+    await leaveRoom(code, host.id);
+    assert(room().players[0].id === guest.id && room().players[0].isHost && room().players[0].seat === 0,
+        'Leave promotes and reseats the next human even with identical names');
+    const newcomer = (await joinRoom(code, 'Sam')).players.at(-1);
+    const ids = [host, guest, other, newcomer].map(player => player.id);
+    assert(new Set(ids).size === 4 && ids.every(id => id.length >= 2 && id.length <= 12),
+        'Filling a vacated seat uses a distinct player ID within the Firestore limit');
+    await leaveRoom(code, guest.id);
+    await leaveRoom(code, guest.id);
+    assert(room().players.length === 2 && room().players[0].id === other.id && room().players[1].id === newcomer.id,
+        'An exit after reseating and its retry remove only the intended player');
+    await mutateRoom(code, current => {
+        current.status = 'playing';
+        current.gameState.hands = [[1], [2], [], []];
+        return current;
+    });
+    await leaveRoom(code, other.id);
+    assert(room().players[0].isBot && !room().players[0].isHost && room().players[1].isHost &&
+        room().players[1].seat === 1 && room().gameState.hands[1][0] === 2,
+        'Mid-game departure leaves the deal intact and promotes a human');
+    assert(await joinRoom(code, 'Late').then(() => false, () => true), 'Cannot join an active game through local storage');
+    await leaveRoom(code, newcomer.id);
+    assert(!room(), 'Only the last human leaving deletes the room');
+    const replacement = (await createRoom(code, 'Host')).players[0];
+    await leaveRoom(code, host.id);
+    assert(room()?.players[0].id === replacement.id, 'A delayed exit cannot remove the next room using the same code');
+    assert(await createRoom(code, 'Collision').then(() => false, () => true) && room()?.players[0].id === replacement.id,
+        'A random room-code collision must preserve the existing room');
+} catch (e) {
+    assert(false, `Room membership checks failed: ${e.message}`);
+} finally {
+    delete globalThis.window;
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
+    else delete globalThis.localStorage;
 }
 
 console.log("-------------------------------------------------");

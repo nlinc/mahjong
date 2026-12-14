@@ -111,12 +111,17 @@ export function saveFirebaseConfig(config) {
     }
 }
 
+// A seat can change or be reused. Nine random bytes fit the rules' 12-character ID.
+function newPlayerId() {
+    return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(9))));
+}
+
 export async function createRoom(roomId, hostName) {
     const initialState = {
         roomId,
         status: 'lobby', // lobby, charleston, playing, ended
         players: [
-            { id: 'p1', name: hostName, isHost: true, active: true, seat: 0 }
+            { id: newPlayerId(), name: hostName, isHost: true, active: true, seat: 0 }
         ],
         gameState: {
             wall: [],
@@ -135,56 +140,25 @@ export async function createRoom(roomId, hostName) {
         }
     };
 
-    if (useFirebase) {
-        const { doc, setDoc } = await import("https://www.gstatic.com/firebasejs/10.9.0/firebase-firestore.js");
-        await setDoc(doc(db, 'rooms', roomId), encodeRoom(initialState));
-    } else {
-        localStorage.setItem(`mahjong_room_${roomId}`, JSON.stringify(initialState));
-    }
-    return initialState;
+    return writeRoom(roomId, current => {
+        if (current) throw new Error("Room code already in use. Create another room.");
+        return initialState;
+    });
 }
 
 export async function joinRoom(roomId, playerName) {
-    let state = null;
-    
-    if (useFirebase) {
-        const { doc, runTransaction } = await import("https://www.gstatic.com/firebasejs/10.9.0/firebase-firestore.js");
-        const docRef = doc(db, 'rooms', roomId);
-        await runTransaction(db, async transaction => {
-            const docSnap = await transaction.get(docRef);
-            if (!docSnap.exists()) throw new Error("Room not found.");
-            state = decodeRoom(docSnap.data());
-            if (state.status !== 'lobby') throw new Error("Game has already started.");
-            if (state.players.length >= 4) {
-                throw new Error("Room is full.");
-            }
-            const pId = `p${state.players.length + 1}`;
-            const newPlayer = { id: pId, name: playerName, isHost: false, active: true, seat: state.players.length };
-            state.players.push(newPlayer);
-            transaction.update(docRef, { players: state.players });
-        });
-    } else {
-        const key = `mahjong_room_${roomId}`;
-        const raw = localStorage.getItem(key);
-        if (raw) {
-            state = JSON.parse(raw);
-            if (state.players.length >= 4) {
-                throw new Error("Room is full.");
-            }
-            const pId = `p${state.players.length + 1}`;
-            const newPlayer = { id: pId, name: playerName, isHost: false, active: true, seat: state.players.length };
-            state.players.push(newPlayer);
-            localStorage.setItem(key, JSON.stringify(state));
-        } else {
-            throw new Error("Room not found.");
-        }
-    }
-    return state;
+    const id = newPlayerId();
+    return writeRoom(roomId, room => {
+        if (!room) throw new Error("Room not found.");
+        if (room.status !== 'lobby') throw new Error("Game has already started.");
+        if (room.players.length >= 4) throw new Error("Room is full.");
+        if (room.players.some(player => player.id === id)) throw new Error("Please try joining again.");
+        room.players.push({ id, name: playerName, isHost: false, active: true, seat: room.players.length });
+        return room;
+    });
 }
 
 export async function subscribeToRoom(roomId, callback) {
-    listeners[roomId] = callback;
-
     if (useFirebase) {
         const { doc, onSnapshot } = await import("https://www.gstatic.com/firebasejs/10.9.0/firebase-firestore.js");
         const unsub = onSnapshot(doc(db, 'rooms', roomId), (docSnap) => {
@@ -194,109 +168,78 @@ export async function subscribeToRoom(roomId, callback) {
         });
         return unsub;
     } else {
+        listeners[roomId] = callback;
         const raw = localStorage.getItem(`mahjong_room_${roomId}`);
         if (raw) callback(JSON.parse(raw));
-        // Return dummy unsubscribe
         return () => {
             delete listeners[roomId];
         };
     }
 }
 
-// Atomically read, transform, and replace a room. The transform must be synchronous
-// and return the complete next room state.
-export async function mutateRoom(roomId, transform) {
+// Re-evaluate membership on every retry. Only an explicit DELETE removes the
+// room. Returning undefined means an already-completed leave needs no write.
+const DELETE = Symbol('delete empty room');
+
+async function writeRoom(roomId, transform) {
     if (useFirebase) {
         const { doc, runTransaction } = await import("https://www.gstatic.com/firebasejs/10.9.0/firebase-firestore.js");
         const docRef = doc(db, 'rooms', roomId);
-        let result = null;
-        await runTransaction(db, async transaction => {
+        return runTransaction(db, async transaction => {
             const snapshot = await transaction.get(docRef);
-            if (!snapshot.exists()) throw new Error("Room not found.");
-            result = transform(decodeRoom(snapshot.data()));
-            if (!result) throw new Error("Room action was rejected.");
-            if (result.gameState) result.gameState.lastActionTime = Date.now();
-            transaction.set(docRef, encodeRoom(result));
+            const result = transform(snapshot.exists() ? decodeRoom(snapshot.data()) : null);
+            if (result === DELETE) transaction.delete(docRef);
+            else if (result) transaction.set(docRef, encodeRoom(result));
+            return result;
         });
-        return result;
     }
 
     const key = `mahjong_room_${roomId}`;
-    const raw = localStorage.getItem(key);
-    if (!raw) throw new Error("Room not found.");
-    const result = transform(JSON.parse(raw));
-    if (!result) throw new Error("Room action was rejected.");
-    if (result.gameState) result.gameState.lastActionTime = Date.now();
-    localStorage.setItem(key, JSON.stringify(result));
-    if (listeners[roomId]) listeners[roomId](result);
-    return result;
+    const write = async () => {
+        const result = transform(JSON.parse(localStorage.getItem(key)));
+        if (result === DELETE) localStorage.removeItem(key);
+        else if (result) {
+            localStorage.setItem(key, JSON.stringify(result));
+            listeners[roomId]?.(result);
+        }
+        return result;
+    };
+    // Serialize read/modify/write across tabs where the Web Locks API is available.
+    return navigator.locks ? navigator.locks.request(key, write) : write();
 }
 
-export async function updateRoom(roomId, nextState) {
-    // Inject timestamp to force update events
-    if (nextState.gameState) {
-        nextState.gameState.lastActionTime = Date.now();
-    }
-    
-    if (useFirebase) {
-        const { doc, updateDoc } = await import("https://www.gstatic.com/firebasejs/10.9.0/firebase-firestore.js");
-        await updateDoc(doc(db, 'rooms', roomId), encodeRoom(nextState));
-    } else {
-        localStorage.setItem(`mahjong_room_${roomId}`, JSON.stringify(nextState));
-        // Force callback locally because localStorage events don't fire on the same tab
-        if (listeners[roomId]) {
-            listeners[roomId](nextState);
-        }
-    }
+export async function mutateRoom(roomId, transform) {
+    return writeRoom(roomId, room => {
+        if (!room) throw new Error("Room not found.");
+        const result = transform(room);
+        if (!result) throw new Error("Room action was rejected.");
+        if (result.gameState) result.gameState.lastActionTime = Date.now();
+        return result;
+    });
 }
 
-export async function leaveRoom(roomId, playerIndex) {
-    if (useFirebase) {
-        const { doc, getDoc, setDoc, deleteDoc } = await import("https://www.gstatic.com/firebasejs/10.9.0/firebase-firestore.js");
-        const docRef = doc(db, 'rooms', roomId);
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-            const state = decodeRoom(docSnap.data());
-            if (state.status === 'lobby') {
-                state.players.splice(playerIndex, 1);
-                state.players.forEach((player, seat) => { player.seat = seat; });
-            } else if (state.players[playerIndex]) {
-                state.players[playerIndex] = {
-                    ...state.players[playerIndex],
-                    name: `${state.players[playerIndex].name.replace(/ \(Bot\)$/, '')} (Bot)`,
-                    isBot: true,
-                    isHost: false,
-                    active: true
-                };
-            }
-            const humans = state.players.filter(player => !player.isBot);
-            if (humans.length === 0) {
-                await deleteDoc(docRef);
-            } else {
-                if (!state.players.some(player => player.isHost)) {
-                    const successor = state.players.find(player => !player.isBot) || state.players[0];
-                    if (successor) successor.isHost = true;
-                }
-                await setDoc(docRef, encodeRoom(state));
-            }
+export async function leaveRoom(roomId, playerId, onBotTakeover) {
+    await writeRoom(roomId, room => {
+        if (!room) return;
+        const players = room.players;
+        const seat = players.findIndex(player => player.id === playerId && !player.isBot);
+        if (seat < 0) return;
+        if (!players.some((player, index) => index !== seat && !player.isBot)) return DELETE;
+
+        if (room.status === 'lobby') {
+            players.splice(seat, 1);
+            players.forEach((player, index) => { player.seat = index; });
+        } else {
+            // Keep the seat and hand intact after the deal.
+            const player = players[seat];
+            player.name = `${player.name.replace(/ \(Bot\)$/, '').slice(0, 20)} (Bot)`;
+            player.isBot = true;
+            player.isHost = false;
+            onBotTakeover?.(room, seat);
         }
-    } else {
-        const key = `mahjong_room_${roomId}`;
-        const raw = localStorage.getItem(key);
-        if (raw) {
-            const state = JSON.parse(raw);
-            if (state.status === 'lobby') {
-                state.players.splice(playerIndex, 1);
-                state.players.forEach((player, seat) => { player.seat = seat; });
-            } else if (state.players[playerIndex]) {
-                state.players[playerIndex] = { ...state.players[playerIndex], isBot: true, isHost: false, active: true };
-            }
-            if (!state.players.some(player => !player.isBot)) {
-                localStorage.removeItem(key);
-            } else {
-                if (!state.players.some(player => player.isHost)) state.players[0].isHost = true;
-                localStorage.setItem(key, JSON.stringify(state));
-            }
+        if (!players.some(player => player.isHost)) {
+            players.find(player => !player.isBot).isHost = true;
         }
-    }
+        return room;
+    });
 }

@@ -14,12 +14,13 @@ import {
     renderRoundResult, showCardPattern
 } from './ui.js?v=23';
 import {
-    createRoom, joinRoom, subscribeToRoom, updateRoom, mutateRoom, leaveRoom, initFirebase
-} from './firebase.js?v=10';
+    createRoom, joinRoom, subscribeToRoom, mutateRoom, leaveRoom, initFirebase
+} from './firebase.js?v=11';
 
 const appState = {
     mode: 'solo',
     roomId: null,
+    playerId: null,
     playerIndex: 0,
     playerName: 'Player 1',
     players: [],
@@ -444,6 +445,37 @@ function resolveCharlestonPasses(state) {
     state.charlestonPasses = [null, null, null, null];
 }
 
+function completeBotPasses(room) {
+    const state = room.gameState;
+    room.players.forEach((player, seat) => {
+        if (player.isBot && !isValidCharlestonPass(state.charlestonPasses[seat])) {
+            state.charlestonPasses[seat] = botSelectCharlestonPass(state.hands[seat]).map(tile => tile.id);
+        }
+    });
+    if (state.charlestonPasses.every(isValidCharlestonPass)) {
+        resolveCharlestonPasses(state);
+        if (state.charlestonStep >= 6) {
+            room.status = 'playing';
+            state.gamePhase = 'playing';
+            state.currentTurn = 0;
+        }
+    }
+}
+
+// A departing human may be the last outstanding response at the table.
+function handleBotTakeover(room, seat) {
+    const state = room.gameState;
+    if (room.status === 'charleston' && state.charlestonPasses.some(isValidCharlestonPass)) {
+        completeBotPasses(room);
+    }
+    const window = state.claimWindow;
+    if (room.status === 'playing' && window?.eligible[seat] && window.responses[seat] == null) {
+        window.responses[seat] = 'pass';
+        resolveClaimWindow(state, room.players);
+        if (state.gamePhase === 'gameover') room.status = 'ended';
+    }
+}
+
 async function handleConfirmCharlestonPass() {
     if (charlestonPassPending || myCharlestonSelections.length !== 3) return;
     const selectedIds = myCharlestonSelections.map(tile => tile.id);
@@ -475,19 +507,7 @@ async function handleConfirmCharlestonPass() {
                 throw new Error('Those tiles are no longer available to pass. Select 3 tiles again.');
             }
             state.charlestonPasses[appState.playerIndex] = selectedIds;
-            room.players.forEach((player, seat) => {
-                if (player.isBot && !isValidCharlestonPass(state.charlestonPasses[seat])) {
-                    state.charlestonPasses[seat] = botSelectCharlestonPass(state.hands[seat]).map(tile => tile.id);
-                }
-            });
-            if (state.charlestonPasses.every(isValidCharlestonPass)) {
-                resolveCharlestonPasses(state);
-                if (state.charlestonStep >= 6) {
-                    room.status = 'playing';
-                    state.gamePhase = 'playing';
-                    state.currentTurn = 0;
-                }
-            }
+            completeBotPasses(room);
             return room;
         });
         const finalState = updatedRoom.gameState;
@@ -858,10 +878,11 @@ function renderRoomShare(roomCode, message = '') {
 }
 
 async function subscribeToCurrentRoom(roomCode) {
+    const playerId = appState.playerId;
     const unsubscribe = await subscribeToRoom(roomCode, room => {
-        if (appState.roomId === roomCode) handleRoomStateUpdate(room);
+        if (appState.playerId === playerId) handleRoomStateUpdate(room);
     });
-    if (appState.roomId === roomCode) appState.unsubscribe = unsubscribe;
+    if (appState.playerId === playerId) appState.unsubscribe = unsubscribe;
     else unsubscribe();
 }
 
@@ -870,6 +891,7 @@ async function handleCreateRoom() {
     appState.mode = 'multi';
     appState.playerName = 'Host';
     appState.roomId = roomCode;
+    appState.playerId = null;
     appState.playerIndex = 0;
     appState.players = [];
     renderRoomShare(null, 'Creating room…');
@@ -881,9 +903,10 @@ async function handleCreateRoom() {
         if (appState.roomId !== roomCode) return;
         const room = await createRoom(roomCode, appState.playerName);
         if (appState.roomId !== roomCode) {
-            await leaveRoom(roomCode, 0).catch(() => {});
+            await leaveRoom(roomCode, room.players[0].id).catch(() => {});
             return;
         }
+        appState.playerId = room.players[0].id;
         renderRoomShare(roomCode);
         handleRoomStateUpdate(room);
         await subscribeToCurrentRoom(roomCode);
@@ -912,13 +935,24 @@ async function handleJoinRoom() {
     try {
         await firebaseReady;
         const room = await joinRoom(roomCode, appState.playerName);
-        appState.playerIndex = room.players.length - 1;
+        const playerId = room.players.at(-1).id;
+        if (appState.roomId !== roomCode) {
+            await leaveRoom(roomCode, playerId, handleBotTakeover).catch(() => {});
+            return;
+        }
+        appState.playerId = playerId;
         renderRoomShare(roomCode);
         switchScreen(elements.roomLobbyScreen);
         handleRoomStateUpdate(room);
         await subscribeToCurrentRoom(roomCode);
     } catch (error) {
-        showLobbyMessage(error.message || 'Could not join room. Check the code and try again.', 'error');
+        if (appState.roomId !== roomCode) return;
+        appState.roomId = null;
+        // Firestore can reject the write if the last human deleted the room after our read.
+        const message = error.code === 'permission-denied'
+            ? 'Could not join. Check that the room is still open and try again.'
+            : error.message || 'Could not join room. Check the code and try again.';
+        showLobbyMessage(message, 'error');
     } finally {
         elements.btnJoinRoom.disabled = false;
         elements.btnJoinRoom.textContent = 'Confirm & Join';
@@ -932,7 +966,10 @@ function generateRoomCode() {
 }
 
 function handleRoomStateUpdate(room) {
-    appState.players = room.players || [];
+    const seat = room.players.findIndex(player => player.id === appState.playerId && !player.isBot);
+    if (seat < 0) return;
+    appState.playerIndex = seat;
+    appState.players = room.players;
     renderLobby(room);
     if (!['charleston', 'playing', 'ended'].includes(room.status)) return;
     const state = room.gameState;
@@ -999,23 +1036,33 @@ function refreshLobbyStartButton() {
 }
 
 async function handleStartGame() {
+    const { roomId, playerId } = appState;
+    const expectedStatus = elements.roomLobbyScreen.classList.contains('active') ? 'lobby' : 'ended';
+    const fillBots = elements.chkFillBots.checked;
     if (!appState.players[appState.playerIndex]?.isHost) return;
-    resetCoPilotTarget();
-    const players = structuredClone(appState.players);
-    if (elements.chkFillBots.checked) {
-        const names = ['Bot Alpha 🤖', 'Bot Beta 🤖', 'Bot Gamma 🤖'];
-        while (players.length < 4) {
-            const seat = players.length;
-            players.push({ id: `p${seat + 1}`, name: names[seat - 1], seat, isBot: true, active: true, isHost: false });
-        }
-    }
     const fresh = createFreshGameState();
-    await updateRoom(appState.roomId, {
-        roomId: appState.roomId,
-        status: 'charleston',
-        players,
-        gameState: { ...fresh, gamePhase: 'charleston', lastActionTime: Date.now() }
-    });
+    try {
+        await mutateRoom(roomId, room => {
+            if (room.status !== expectedStatus || !room.players.some(player => player.id === playerId && player.isHost)) {
+                throw new Error('The room has changed. Only the current host can start a round.');
+            }
+            const players = room.players;
+            if (!fillBots && players.length < 4) throw new Error('Wait for four players or fill empty slots with bots.');
+            const names = ['Bot Alpha 🤖', 'Bot Beta 🤖', 'Bot Gamma 🤖'];
+            while (players.length < 4) {
+                const seat = players.length;
+                players.push({ id: `bot${seat}`, name: names[seat - 1], seat, isBot: true, active: true, isHost: false });
+            }
+            room.status = 'charleston';
+            room.gameState = { ...fresh, gamePhase: 'charleston' };
+            return room;
+        });
+    } catch (error) {
+        if (appState.playerId !== playerId) return;
+        const message = error.message || 'Could not start the round. Try again.';
+        if (elements.roomLobbyScreen.classList.contains('active')) renderRoomShare(roomId, message);
+        else if (!elements.roundResultOverlay.classList.contains('hidden')) elements.roundResultSummary.textContent = message;
+    }
 }
 
 async function handleLeaveLobby() {
@@ -1023,15 +1070,25 @@ async function handleLeaveLobby() {
     if (appState.unsubscribe) appState.unsubscribe();
     appState.unsubscribe = null;
     const roomId = appState.roomId;
-    const playerIndex = appState.playerIndex;
+    const playerId = appState.playerId;
     appState.roomId = null;
+    appState.playerId = null;
     appState.players = [];
     renderRoomShare(null);
     elements.roundResultOverlay.classList.add('hidden');
     elements.menuOverlay.classList.add('hidden');
     closeMultiplayerPanel();
     switchScreen(elements.lobbyScreen);
-    if (roomId) await leaveRoom(roomId, playerIndex).catch(() => {});
+    if (roomId && playerId) {
+        try {
+            await leaveRoom(roomId, playerId, handleBotTakeover);
+        } catch {
+            if (!appState.roomId && elements.lobbyScreen.classList.contains('active')) {
+                elements.btnMultiplayerLobby.click();
+                showLobbyMessage('Could not confirm your exit. Your seat may still be in the room.', 'error');
+            }
+        }
+    }
 }
 
 function restartLocalGame() {
@@ -1040,7 +1097,6 @@ function restartLocalGame() {
 }
 
 async function startNextRound() {
-    elements.roundResultOverlay.classList.add('hidden');
     if (appState.mode === 'solo') return startSoloGame();
     if (!appState.players[appState.playerIndex]?.isHost) return;
     await handleStartGame();
@@ -1048,6 +1104,9 @@ async function startNextRound() {
 
 function exitToMainLobby() {
     clearTimeout(botTimer);
+    appState.gamePhase = 'setup';
+    myCharlestonSelections = [];
+    toggleOverlay(elements.charlestonOverlay, false);
     document.body.classList.remove('charleston-active');
     elements.roundResultOverlay.classList.add('hidden');
     elements.menuOverlay.classList.add('hidden');
