@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>American Mahjong PWA</title>
-    <link rel="stylesheet" href="style.css?v=27">
+    <link rel="stylesheet" href="style.css?v=28">
     <link rel="manifest" href="manifest.json">
     <link rel="apple-touch-icon" href="icon-192.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -278,7 +278,7 @@
                             <button id="btn-toggle-copilot" class="btn btn-sm btn-outline btn-accent">💡 Co-pilot</button>
                         </div>
                         <div class="controls-center">
-                            <span class="turn-prompt-text" id="turn-instruction">Waiting for dealing to complete...</span>
+                            <span class="turn-prompt-text" id="turn-instruction" role="status">Waiting for dealing to complete...</span>
                         </div>
                         <div class="controls-right">
                             <button id="btn-undo-claim" class="btn btn-sm btn-outline btn-undo hidden">↶ Undo Call</button>
@@ -346,20 +346,22 @@
                     </ul>
 
                     <h3>Step 1: The Charleston (Passing Tiles)</h3>
-                    <p>At the start, you pass unwanted tiles to build your hand strategy. The mandatory phase passes tiles to: <strong>Right</strong>, then <strong>Across</strong>, then <strong>Left</strong>. If all players agree, a second optional set is performed: <strong>Left</strong>, <strong>Across</strong>, <strong>Right</strong>. Finally, you can perform an optional <strong>Courtesy Pass</strong> with the player across.</p>
+                    <p>Choose three tiles from your rack and tap <strong>Confirm Pass</strong>. Keep your Jokers. Pass <strong>right, across, then left</strong>. Everyone passes before the next step begins.</p>
+                    <p>For a second Charleston, pass <strong>left, across, then right</strong>. To stop after the first three passes, choose <strong>Skip second Charleston</strong>. In a family game, one player can skip it for the whole table.</p>
+                    <p>This practice game goes straight to East’s first discard. It skips the <strong>Courtesy Pass</strong>, an optional exchange with the player across from you at some tables.</p>
 
                     <h3>Step 2: Drawing & Discarding</h3>
-                    <p>Players take turns drawing a tile from the wall and discarding one. If a tile is discarded, anyone can claim it if it completes their meld:</p>
+                    <p>East starts with 14 tiles. Select one and tap <strong>Discard Selected</strong>. On later turns the app draws for you. In solo practice, refreshing the page ends your hand.</p>
+                    <p>When you can claim a discard, choose a call or tap <strong>Pass</strong>. The app exposes a called group for you. It offers these calls when they fit a hand on the card:</p>
                     <ul>
-                        <li><strong>Pung:</strong> 3 identical tiles</li>
-                        <li><strong>Kong:</strong> 4 identical tiles</li>
-                        <li><strong>Quint:</strong> 5 identical tiles (requires Jokers)</li>
-                        <li><strong>Sextet:</strong> 6 identical tiles (requires Jokers)</li>
+                        <li><strong>Pung:</strong> 3 matching tiles</li>
+                        <li><strong>Kong:</strong> 4 matching tiles</li>
+                        <li><strong>Quint:</strong> 5 matching tiles, including at least one Joker</li>
                     </ul>
-                    <p>To claim a discard, click the call button. You must immediately expose the completed meld on your rack. You cannot claim sequences (Chows).</p>
+                    <p>You can also call <strong>Mahjong</strong> if the discard completes your hand. You can build a Sextet on your rack, but there is no Sextet call.</p>
 
                     <h3>Joker Exchange</h3>
-                    <p>After drawing—or after claiming a discard and exposing its completed meld—you may exchange a matching natural tile from your rack for a Joker in any player’s exposed Pung, Kong, Quint, or Sextet. Tap a highlighted exposed Joker; the matching tile replaces it and the Joker moves into your rack. You may then continue your turn and discard normally.</p>
+                    <p>After drawing or calling a group, tap a highlighted exposed Joker to trade a matching tile from your rack for it. Then discard as usual.</p>
 
                     <h3>Step 3: Declaring Mahjong</h3>
                     <p>When your hand has 14 tiles matching a pattern on the card, call <strong>MAHJONG</strong>! If you match the hand, you win the round.</p>
@@ -405,6 +407,6 @@
     </div>
 
     <!-- Scripts -->
-    <script type="module" src="js/app.js?v=28"></script>
+    <script type="module" src="js/app.js?v=29"></script>
 </body>
 </html>
