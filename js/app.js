@@ -65,6 +65,23 @@ function initApp() {
     setupServiceWorkerUpdates();
 }
 
+function hasActiveSoloHand() {
+    return appState.mode === 'solo' && ['charleston', 'playing'].includes(appState.gamePhase);
+}
+
+function warnBeforeLeavingSolo(event) {
+    if (!hasActiveSoloHand()) return;
+    event.preventDefault();
+    event.returnValue = true;
+}
+
+function refreshApp() {
+    if (hasActiveSoloHand() && !window.confirm('Refreshing ends this solo hand. Refresh now?')) return;
+    // An approved update should not also trigger the browser's leave prompt.
+    window.removeEventListener('beforeunload', warnBeforeLeavingSolo);
+    window.location.reload();
+}
+
 function setupServiceWorkerUpdates() {
     if (!('serviceWorker' in navigator)) return;
     const versionStorageKey = 'mahjong-sw-version';
@@ -74,7 +91,7 @@ function setupServiceWorkerUpdates() {
         if (!updateBannerDismissed) elements.updateBanner.classList.remove('hidden');
     };
 
-    elements.btnRefreshApp.addEventListener('click', () => window.location.reload());
+    elements.btnRefreshApp.addEventListener('click', refreshApp);
     elements.btnDismissUpdate.addEventListener('click', () => {
         updateBannerDismissed = true;
         elements.updateBanner.classList.add('hidden');
@@ -185,6 +202,7 @@ function startSoloGame() {
     ];
     Object.assign(appState, createFreshGameState());
     appState.gamePhase = 'charleston';
+    window.addEventListener('beforeunload', warnBeforeLeavingSolo);
     switchScreen(elements.gameScreen);
     renderGame();
 }
@@ -223,6 +241,7 @@ function nextSeat(seat) { return (seat + 1) % 4; }
 function seatDistance(from, to) { return (to - from + 4) % 4; }
 
 function renderGame() {
+    if (appState.gamePhase === 'gameover') window.removeEventListener('beforeunload', warnBeforeLeavingSolo);
     elements.lblRoomIdDisplay.textContent = appState.mode === 'solo' ? 'Local Game' : `Room: ${appState.roomId}`;
     elements.lblGamePhase.textContent = `Phase: ${appState.gamePhase.toUpperCase()}`;
     elements.lblWallCount.textContent = `Wall: ${appState.wall.length}`;
@@ -415,6 +434,18 @@ function handleTileDoubleClick(tileId) {
 }
 
 /* Charleston */
+function submittedPassPrompt() {
+    const positions = ['', 'right', 'across', 'left'];
+    const waiting = [];
+    appState.players.forEach((player, seat) => {
+        if (seat === appState.playerIndex || player.isBot || !player.active) return;
+        if (isValidCharlestonPass(appState.charlestonPasses[seat])) return;
+        const position = positions[seatDistance(appState.playerIndex, seat)];
+        waiting.push(`${player.name} (${position})`);
+    });
+    return waiting.length ? `Pass sent. Waiting for ${waiting.join(', ')}.` : 'Pass sent. Updating the table…';
+}
+
 function renderCharleston() {
     document.body.classList.add('charleston-active');
     toggleOverlay(elements.charlestonOverlay, true);
@@ -436,8 +467,9 @@ function renderCharleston() {
         'Choose 1 more tile.',
         'Confirm your pass or change your selection.'
     ];
+    elements.charlestonOverlay.classList.toggle('pass-sent', alreadySubmitted);
     elements.turnInstruction.textContent = charlestonPassPending ? 'Submitting your pass…'
-        : alreadySubmitted ? 'Pass sent. Waiting for the other players.'
+        : alreadySubmitted ? submittedPassPrompt()
         : prompts[myCharlestonSelections.length];
     if (alreadySubmitted) elements.charInstructions.textContent = 'Your tiles have been submitted.';
     elements.btnCharlestonConfirm.disabled = charlestonPassPending || alreadySubmitted || myCharlestonSelections.length !== 3;
@@ -1262,6 +1294,7 @@ async function startNextRound() {
 }
 
 function exitToMainLobby() {
+    window.removeEventListener('beforeunload', warnBeforeLeavingSolo);
     clearTimeout(botTimer);
     appState.gamePhase = 'setup';
     myCharlestonSelections = [];

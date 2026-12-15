@@ -1939,6 +1939,8 @@ body.charleston-active .copilot-view-button { display: none; }
     z-index: auto;
 }
 
+#charleston-overlay.pass-sent .char-tile-selection-box { display: none; }
+body.charleston-active .controls-center { min-width: 0; overflow-wrap: anywhere; }
 #charleston-overlay .modal-card { width: 100%; }
 #charleston-overlay .modal-footer { margin-top: 0; }
 #charleston-overlay .btn { flex: 1; padding: 10px 8px; min-height: 44px; }

@@ -328,6 +328,25 @@ try {
     assert(passUI.includes("claimConsole.classList.add('hidden')") && passUI.includes('updateActionButtons()') &&
         passUI.includes('turnInstruction.textContent') && passUI.includes('prompts[myCharlestonSelections.length]'),
         'Each Charleston refreshes its selection prompt and removes old claim and discard actions');
+    const waitCue = app.slice(app.indexOf('function submittedPassPrompt()'), app.indexOf('function renderCharleston()'));
+    assert(['seat === appState.playerIndex', 'player.isBot', '!player.active', 'isValidCharlestonPass(appState.charlestonPasses[seat])',
+        'player.name', 'seatDistance(appState.playerIndex, seat)'].every(part => waitCue.includes(part)) &&
+        !waitCue.includes('.hands') && !waitCue.includes('innerHTML') && passUI.includes('alreadySubmitted ? submittedPassPrompt()') &&
+        html.includes('id="turn-instruction" role="status"'), 'Only pending humans are announced by name and relative seat after submission');
+    const guide = html.slice(html.indexOf('id="guide-overlay"'), html.indexOf('</dialog>', html.indexOf('id="guide-overlay"')));
+    assert(['right, across, then left', 'left, across, then right', 'Skip second Charleston', 'skips the <strong>Courtesy Pass</strong>',
+        'first discard', 'no Sextet call', 'refreshing the page ends your hand'].every(step => guide.includes(step)),
+        'Guide explains the two supported passes, skip, direct transition to discard, call limits and refresh loss');
+    const warning = app.slice(app.indexOf('function hasActiveSoloHand()'), app.indexOf('function setupServiceWorkerUpdates()'));
+    assert(warning.includes("appState.mode === 'solo'") && warning.includes("['charleston', 'playing'].includes(appState.gamePhase)") &&
+        warning.includes('event.preventDefault()') && soloStart.includes("addEventListener('beforeunload', warnBeforeLeavingSolo)") &&
+        app.includes("if (appState.gamePhase === 'gameover') window.removeEventListener('beforeunload', warnBeforeLeavingSolo)") &&
+        app.slice(app.indexOf('function exitToMainLobby()')).includes("removeEventListener('beforeunload', warnBeforeLeavingSolo)"),
+        'Leave warnings are scoped to an active solo hand and removed on round end and exit');
+    assert(app.includes("btnRefreshApp.addEventListener('click', refreshApp)") && warning.includes('hasActiveSoloHand() && !window.confirm(') &&
+        warning.indexOf('window.confirm(') < warning.indexOf('removeEventListener(') &&
+        warning.indexOf('removeEventListener(') < warning.indexOf('window.location.reload()') && !/localStorage|sessionStorage/.test(warning),
+        'Update refresh allows cancellation before a single approved reload without saving a hand');
     assert(ui.includes("tileEl.setAttribute('title', getTileLabel(tile.suit, tile.val))"), 'Discarded tiles must expose readable tile names');
     assert(ui.includes("winnerName === 'You' ? 'You Win!'") && !ui.includes("`${result.winnerName || 'Player'} Wins!`"), 'Round result must use second-person winner grammar');
     assert(app.includes("elements.roundResultOverlay.classList.add('hidden')") && app.indexOf("switchScreen(elements.lobbyScreen)") < app.lastIndexOf('await leaveRoom'), 'Exit to Lobby must hide the result and switch screens before remote cleanup');
