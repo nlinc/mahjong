@@ -6,6 +6,7 @@ import {
     buildClaimMeld, checkDiscardClaims, undoLastClaim, isValidCharlestonPass, exchangeExposedJoker
 } from './js/engine.js';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 console.log("-------------------------------------------------");
 console.log("🀄 running American Mahjong Engine Unit Tests...");
@@ -339,14 +340,69 @@ try {
         'Guide explains the two supported passes, skip, direct transition to discard, call limits and refresh loss');
     const warning = app.slice(app.indexOf('function hasActiveSoloHand()'), app.indexOf('function setupServiceWorkerUpdates()'));
     assert(warning.includes("appState.mode === 'solo'") && warning.includes("['charleston', 'playing'].includes(appState.gamePhase)") &&
-        warning.includes('event.preventDefault()') && soloStart.includes("addEventListener('beforeunload', warnBeforeLeavingSolo)") &&
-        app.includes("if (appState.gamePhase === 'gameover') window.removeEventListener('beforeunload', warnBeforeLeavingSolo)") &&
-        app.slice(app.indexOf('function exitToMainLobby()')).includes("removeEventListener('beforeunload', warnBeforeLeavingSolo)"),
-        'Leave warnings are scoped to an active solo hand and removed on round end and exit');
+        warning.includes('event.preventDefault()') && soloStart.includes("addEventListener('beforeunload', warnBeforeLeaving)") &&
+        app.includes("if (appState.gamePhase === 'gameover') window.removeEventListener('beforeunload', warnBeforeLeaving)") &&
+        app.slice(app.indexOf('function exitToMainLobby()')).includes("removeEventListener('beforeunload', warnBeforeLeaving)"),
+        'Solo leave warnings are removed on round end and exit');
     assert(app.includes("btnRefreshApp.addEventListener('click', refreshApp)") && warning.includes('hasActiveSoloHand() && !window.confirm(') &&
         warning.indexOf('window.confirm(') < warning.indexOf('removeEventListener(') &&
         warning.indexOf('removeEventListener(') < warning.indexOf('window.location.reload()') && !/localStorage|sessionStorage/.test(warning),
         'Update refresh allows cancellation before a single approved reload without saving a hand');
+    assert(app.includes("if (hasUnsentSelection()) window.addEventListener('beforeunload', warnBeforeLeaving)") &&
+        warning.includes('!hasActiveSoloHand() && !hasUnsentSelection()'),
+        'Browser refresh protects unsubmitted multiplayer selections as well as solo play');
+    const workerSource = readFileSync(new URL('./sw.js', import.meta.url), 'utf8');
+    const cacheVersion = workerSource.match(/CACHE_NAME = 'mahjong-pwa-v(\d+)'/)?.[1];
+    assert(cacheVersion && html.includes(`id="update-banner" data-cache-version="${cacheVersion}"`),
+        'The page identifies its own cache generation even during worker takeover');
+    assert(css.includes('.update-banner {\n    flex: none;') && css.includes('#app-container {\n    width: 100%;\n    flex: 1;'),
+        'An update takes space above the board without covering Menu');
+
+    // Exercise the shipping update handlers independently of the browser and network.
+    const events = {};
+    const listen = (type, callback) => { events[type] = callback; };
+    const state = { mode: 'multi', gamePhase: 'charleston', playerIndex: 1, charlestonPasses: [] };
+    const selection = [1, 2, 3];
+    let visible = false, prompts = 0, reloads = 0, approved = false, queries = 0;
+    const worker = { postMessage: msg => { if (msg.type === 'CHECK_APP_VERSION') queries++; } };
+    const registration = { active: worker, addEventListener: listen };
+    const serviceWorker = { controller: worker, addEventListener: listen, register: async () => registration };
+    const handlers = app.slice(app.indexOf('function hasActiveSoloHand()'), app.indexOf('function assertRequiredElements()'));
+    const shouldWarn = runInNewContext(handlers + '\nsetupServiceWorkerUpdates(); hasUnsentSelection;', {
+        navigator: { serviceWorker }, document: { addEventListener: listen },
+        appState: state, myCharlestonSelections: selection, isValidCharlestonPass,
+        elements: {
+            updateBanner: { dataset: { cacheVersion }, classList: { add: () => { visible = false; }, remove: () => { visible = true; } } },
+            btnRefreshApp: { addEventListener: (_, fn) => { events.refresh = fn; } },
+            btnDismissUpdate: { addEventListener: (_, fn) => { events.later = fn; } }
+        },
+        window: {
+            confirm: () => { prompts++; return approved; }, removeEventListener() {},
+            location: { reload: () => { reloads++; } }
+        }
+    });
+    await Promise.resolve();
+    const reportVersion = (type, n) => events.message({ data: { type, version: 'mahjong-pwa-v' + n } });
+    events.controllerchange();
+    reportVersion('APP_VERSION', Number(cacheVersion) - 1);
+    reportVersion('APP_UPDATE_READY', cacheVersion);
+    assert(queries >= 2 && !visible && !reloads, 'Current or older workers do not interrupt play on activation');
+    reportVersion('APP_VERSION', Number(cacheVersion) + 1);
+    assert(visible && !reloads, 'A newer worker offers an explicit update');
+    events.refresh();
+    assert(prompts === 1 && reloads === 0 && selection.length === 3, 'Canceling refresh preserves an unsubmitted multiplayer pass');
+    events.later();
+    reportVersion('APP_UPDATE_READY', Number(cacheVersion) + 1);
+    assert(!visible && !reloads, 'Later suppresses repeated notifications on this page');
+    state.charlestonPasses[1] = [1, 2, 3];
+    assert(!shouldWarn(), 'A confirmed pass does not trigger a draft warning');
+    Object.assign(state, { gamePhase: 'playing', currentTurn: 1, selectedTileId: 0 });
+    assert(shouldWarn(), 'An unsent discard selection is protected even for tile zero');
+    approved = true;
+    events.refresh();
+    assert(prompts === 2 && reloads === 1, 'Accepting a protected update reloads exactly once');
+    state.gamePhase = 'gameover';
+    assert(!shouldWarn(), 'Completed multiplayer hands never warn about stale selections');
     assert(ui.includes("tileEl.setAttribute('title', getTileLabel(tile.suit, tile.val))"), 'Discarded tiles must expose readable tile names');
     assert(ui.includes("winnerName === 'You' ? 'You Win!'") && !ui.includes("`${result.winnerName || 'Player'} Wins!`"), 'Round result must use second-person winner grammar');
     assert(app.includes("elements.roundResultOverlay.classList.add('hidden')") && app.indexOf("switchScreen(elements.lobbyScreen)") < app.lastIndexOf('await leaveRoom'), 'Exit to Lobby must hide the result and switch screens before remote cleanup');

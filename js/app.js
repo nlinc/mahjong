@@ -69,27 +69,47 @@ function hasActiveSoloHand() {
     return appState.mode === 'solo' && ['charleston', 'playing'].includes(appState.gamePhase);
 }
 
-function warnBeforeLeavingSolo(event) {
-    if (!hasActiveSoloHand()) return;
+function hasUnsentSelection() {
+    if (appState.mode !== 'multi') return false;
+    if (appState.gamePhase === 'charleston') {
+        return myCharlestonSelections.length > 0 &&
+            !isValidCharlestonPass(appState.charlestonPasses?.[appState.playerIndex]);
+    }
+    return appState.gamePhase === 'playing' && appState.currentTurn === appState.playerIndex &&
+        !appState.claimWindow && appState.selectedTileId != null;
+}
+
+function warnBeforeLeaving(event) {
+    if (!hasActiveSoloHand() && !hasUnsentSelection()) return;
     event.preventDefault();
     event.returnValue = true;
 }
 
 function refreshApp() {
     if (hasActiveSoloHand() && !window.confirm('Refreshing ends this solo hand. Refresh now?')) return;
+    if (hasUnsentSelection() && !window.confirm('Refreshing clears your selected tiles. Refresh now?')) return;
     // An approved update should not also trigger the browser's leave prompt.
-    window.removeEventListener('beforeunload', warnBeforeLeavingSolo);
+    window.removeEventListener('beforeunload', warnBeforeLeaving);
     window.location.reload();
 }
 
 function setupServiceWorkerUpdates() {
     if (!('serviceWorker' in navigator)) return;
-    const versionStorageKey = 'mahjong-sw-version';
-    const hadController = Boolean(navigator.serviceWorker.controller);
+    const pageVersion = Number(elements.updateBanner.dataset.cacheVersion);
     let updateBannerDismissed = false;
-    const showUpdateBanner = () => {
-        if (!updateBannerDismissed) elements.updateBanner.classList.remove('hidden');
-    };
+
+    // A network-first navigation can load the new page before its worker activates.
+    // Ask the worker for its version instead of treating a lifecycle event as an update.
+    const checkVersion = worker => worker?.postMessage({ type: 'CHECK_APP_VERSION' });
+    navigator.serviceWorker.addEventListener('message', event => {
+        const { type, version } = event.data || {};
+        if (updateBannerDismissed || (type !== 'APP_UPDATE_READY' && type !== 'APP_VERSION')) return;
+        const match = /^mahjong-pwa-v(\d+)$/.exec(version);
+        if (match && Number(match[1]) > pageVersion) elements.updateBanner.classList.remove('hidden');
+    });
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+        checkVersion(navigator.serviceWorker.controller);
+    });
 
     elements.btnRefreshApp.addEventListener('click', refreshApp);
     elements.btnDismissUpdate.addEventListener('click', () => {
@@ -98,36 +118,20 @@ function setupServiceWorkerUpdates() {
     });
 
     navigator.serviceWorker.register('./sw.js').then(registration => {
-        if (registration.waiting && hadController) showUpdateBanner();
-        registration.addEventListener('updatefound', () => {
-            const installingWorker = registration.installing;
-            installingWorker?.addEventListener('statechange', () => {
-                if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                    showUpdateBanner();
-                }
+        const watchInstallation = () => {
+            const worker = registration.installing;
+            worker?.addEventListener('statechange', () => {
+                if (worker.state === 'installed') checkVersion(worker);
             });
-        });
+        };
+        registration.addEventListener('updatefound', watchInstallation);
+        watchInstallation();
+        checkVersion(registration.waiting);
+        checkVersion(registration.active);
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') registration.update().catch(() => {});
         });
-        registration.active?.postMessage({ type: 'CHECK_APP_VERSION' });
     }).catch(error => console.warn('Service worker unavailable:', error));
-
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (hadController) showUpdateBanner();
-    });
-    navigator.serviceWorker.addEventListener('message', event => {
-        const { type, version } = event.data || {};
-        if (type === 'APP_UPDATE_READY') {
-            if (version) localStorage.setItem(versionStorageKey, version);
-            showUpdateBanner();
-        }
-        if (type === 'APP_VERSION' && version) {
-            const previousVersion = localStorage.getItem(versionStorageKey);
-            localStorage.setItem(versionStorageKey, version);
-            if (previousVersion && previousVersion !== version) showUpdateBanner();
-        }
-    });
 }
 
 function assertRequiredElements() {
@@ -202,7 +206,7 @@ function startSoloGame() {
     ];
     Object.assign(appState, createFreshGameState());
     appState.gamePhase = 'charleston';
-    window.addEventListener('beforeunload', warnBeforeLeavingSolo);
+    window.addEventListener('beforeunload', warnBeforeLeaving);
     switchScreen(elements.gameScreen);
     renderGame();
 }
@@ -241,7 +245,7 @@ function nextSeat(seat) { return (seat + 1) % 4; }
 function seatDistance(from, to) { return (to - from + 4) % 4; }
 
 function renderGame() {
-    if (appState.gamePhase === 'gameover') window.removeEventListener('beforeunload', warnBeforeLeavingSolo);
+    if (appState.gamePhase === 'gameover') window.removeEventListener('beforeunload', warnBeforeLeaving);
     elements.lblRoomIdDisplay.textContent = appState.mode === 'solo' ? 'Local Game' : `Room: ${appState.roomId}`;
     elements.lblGamePhase.textContent = `Phase: ${appState.gamePhase.toUpperCase()}`;
     elements.lblWallCount.textContent = `Wall: ${appState.wall.length}`;
@@ -296,6 +300,10 @@ function winnerAnnouncement(name) {
 }
 
 function updateRackUI() {
+    if (appState.mode === 'multi') {
+        if (hasUnsentSelection()) window.addEventListener('beforeunload', warnBeforeLeaving);
+        else window.removeEventListener('beforeunload', warnBeforeLeaving);
+    }
     const selectedIds = appState.gamePhase === 'charleston'
         ? myCharlestonSelections.map(tile => tile.id)
         : [appState.selectedTileId];
@@ -1294,7 +1302,7 @@ async function startNextRound() {
 }
 
 function exitToMainLobby() {
-    window.removeEventListener('beforeunload', warnBeforeLeavingSolo);
+    window.removeEventListener('beforeunload', warnBeforeLeaving);
     clearTimeout(botTimer);
     appState.gamePhase = 'setup';
     myCharlestonSelections = [];
