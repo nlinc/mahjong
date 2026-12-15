@@ -43,7 +43,11 @@
 
                 <div id="multiplayer-panels" class="hidden">
                     <hr class="divider">
-                    <div class="join-create-row">
+                    <div id="resume-panel" class="mode-select hidden">
+                        <button id="btn-resume-room" class="btn btn-primary" type="button">Resume your seat</button>
+                        <button id="btn-leave-saved-room" class="btn btn-outline" type="button">Leave this room</button>
+                    </div>
+                    <div id="room-options" class="join-create-row">
                         <div class="panel-box">
                             <h3>Create Game</h3>
                             <button id="btn-create-room" class="btn btn-accent">Start New Room</button>
@@ -401,6 +405,6 @@
     </div>
 
     <!-- Scripts -->
-    <script type="module" src="js/app.js?v=26"></script>
+    <script type="module" src="js/app.js?v=27"></script>
 </body>
 </html>
