@@ -315,6 +315,19 @@ try {
     assert(ui.includes("W: 'White Dragon (Soap)'") && ui.includes('tile-caption">SOAP'), 'White Dragon must render and read as Soap');
     assert(css.includes('body.charleston-active .game-header') && css.includes('.tile-exposed.joker-exchange'), 'Charleston header access and highlighted Joker exchanges must remain styled');
     assert(css.includes('body.charleston-active .seat-bottom > * { pointer-events: auto; }'), 'Charleston controls must remain tappable while the co-pilot is open');
+    const board = html.slice(html.indexOf('<main class="game-board-felt">'), html.indexOf('</main>', html.indexOf('<main class="game-board-felt">')));
+    const boardStyle = css.match(/body\.charleston-active \.game-board-felt\s*\{([^}]+)\}/)?.[1] || '';
+    assert(/id="charleston-overlay"[\s\S]*id="btn-charleston-confirm"[\s\S]*id="co-pilot-panel"[\s\S]*id="player-tile-rack"/.test(board) &&
+        /#charleston-overlay\s*\{[^}]*position:\s*static/.test(css) && boardStyle.includes('flex-direction: column') && boardStyle.includes('overflow-y: auto'),
+        'Pass controls, suggestions and rack must share a scrollable column without a floating pass overlay');
+    const soloStart = app.slice(app.indexOf('function startSoloGame()'), app.indexOf('function createFreshGameState()'));
+    assert(['clearTimeout(botTimer)', 'myCharlestonSelections = []', 'charlestonPassPending = false', 'resetCoPilotTarget()', 'createFreshGameState()', "gameToast.classList.add('hidden')"]
+        .every(reset => soloStart.indexOf(reset) >= 0 && soloStart.indexOf(reset) < soloStart.indexOf('renderGame()')),
+        'Starting solo or restarting clears pending bot work, pass, target and toast before the new hand renders');
+    const passUI = app.slice(app.indexOf('function renderCharleston()'), app.indexOf('function passSourceFor('));
+    assert(passUI.includes("claimConsole.classList.add('hidden')") && passUI.includes('updateActionButtons()') &&
+        passUI.includes('turnInstruction.textContent') && passUI.includes('prompts[myCharlestonSelections.length]'),
+        'Each Charleston refreshes its selection prompt and removes old claim and discard actions');
     assert(ui.includes("tileEl.setAttribute('title', getTileLabel(tile.suit, tile.val))"), 'Discarded tiles must expose readable tile names');
     assert(ui.includes("winnerName === 'You' ? 'You Win!'") && !ui.includes("`${result.winnerName || 'Player'} Wins!`"), 'Round result must use second-person winner grammar');
     assert(app.includes("elements.roundResultOverlay.classList.add('hidden')") && app.indexOf("switchScreen(elements.lobbyScreen)") < app.lastIndexOf('await leaveRoom'), 'Exit to Lobby must hide the result and switch screens before remote cleanup');

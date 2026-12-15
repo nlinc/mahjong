@@ -169,6 +169,10 @@ function closeMultiplayerPanel() {
 }
 
 function startSoloGame() {
+    clearTimeout(botTimer);
+    myCharlestonSelections = [];
+    charlestonPassPending = false;
+    elements.gameToast.classList.add('hidden');
     resetCoPilotTarget();
     appState.mode = 'solo';
     appState.roomId = null;
@@ -424,12 +428,24 @@ function renderCharleston() {
         },
         handleConfirmCharlestonPass
     );
+    elements.claimConsole.classList.add('hidden');
+    updateActionButtons();
+    const prompts = [
+        'Choose 3 tiles. Jokers stay on your rack.',
+        'Choose 2 more tiles.',
+        'Choose 1 more tile.',
+        'Confirm your pass or change your selection.'
+    ];
+    elements.turnInstruction.textContent = charlestonPassPending ? 'Submitting your pass…'
+        : alreadySubmitted ? 'Pass sent. Waiting for the other players.'
+        : prompts[myCharlestonSelections.length];
+    if (alreadySubmitted) elements.charInstructions.textContent = 'Your tiles have been submitted.';
     elements.btnCharlestonConfirm.disabled = charlestonPassPending || alreadySubmitted || myCharlestonSelections.length !== 3;
     elements.btnCharlestonConfirm.textContent = charlestonPassPending
         ? 'Submitting…'
         : alreadySubmitted ? 'Waiting for players…' : 'Confirm Pass';
     elements.btnCharlestonStop.classList.toggle('hidden', appState.charlestonStep !== 3);
-    elements.btnCharlestonStop.textContent = 'Skip Optional Second Charleston';
+    elements.btnCharlestonStop.textContent = 'Skip second Charleston';
     updateRackUI();
 }
 

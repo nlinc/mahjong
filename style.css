@@ -1084,9 +1084,6 @@ body {
     z-index: 500;
 }
 
-/* The Charleston intentionally sits below the player's rack so tiles remain
-   visible and tappable while the pass dialog is open. */
-#charleston-overlay { z-index: 200; }
 #card-overlay { z-index: 550; }
 
 .modal-card {
@@ -1503,11 +1500,6 @@ body {
     #lobby-screen { overflow-y: auto; }
     .lobby-card { margin: auto 0; }
     .join-create-row { flex-direction: column; }
-    #charleston-overlay {
-        align-items: flex-start;
-        padding: 64px 12px 12px;
-    }
-
     .game-board-felt {
         grid-template-rows: 75px minmax(0, 1fr) auto;
         grid-template-columns: 80px 1fr 80px;
@@ -1922,25 +1914,86 @@ body {
     white-space: nowrap;
 }
 
-/* Charleston Active state - pop rack in front of overlay and unblur it */
-body.charleston-active .seat-bottom {
-    z-index: 250;
-    position: relative;
-    pointer-events: none;
+/* The pass, suggestions and rack share one scroll area. Never float the
+   action buttons behind the rack, even with a short viewport or larger text. */
+body.charleston-active .game-header { flex: none; }
+body.charleston-active .game-board-felt {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
-
-body.charleston-active .seat-bottom > * { pointer-events: auto; }
+body.charleston-active .game-board-felt > :is(.seat-top, .seat-left, .seat-right, .table-center),
+body.charleston-active .controls-right,
 body.charleston-active .copilot-view-button { display: none; }
 
-body.charleston-active .game-header {
-    position: relative;
-    z-index: 250;
-}
-
 #charleston-overlay {
-    pointer-events: none;
+    position: static;
+    flex: 1 0 auto;
+    width: 100%;
+    height: auto;
+    padding: 8px;
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    z-index: auto;
 }
 
-#charleston-overlay .modal-card {
-    pointer-events: auto;
+#charleston-overlay .modal-card { width: 100%; }
+#charleston-overlay .modal-footer { margin-top: 0; }
+#charleston-overlay .btn { flex: 1; padding: 10px 8px; min-height: 44px; }
+body.charleston-active .seat-bottom { flex: none; min-width: 0; }
+body.charleston-active .seat-bottom > * { pointer-events: auto; }
+
+@media (max-width: 600px), (max-height: 720px) {
+    #charleston-overlay .modal-card { padding: 12px; gap: 10px; }
+    #charleston-overlay h2 { font-size: 1.05rem; }
+    #charleston-overlay .modal-body { gap: 8px; font-size: 0.88rem; }
+    #charleston-overlay .char-tile-selection-box {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 6px 10px;
+    }
+    #charleston-overlay .char-selected-tiles-rack {
+        align-items: center;
+        margin-top: 0;
+        min-height: 45px;
+    }
+    #charleston-overlay .btn { font-size: 0.88rem; }
+}
+
+@media (max-width: 600px) {
+    body.charleston-active .header-right .btn { padding-block: 2px; line-height: 1.1; }
+    body.charleston-active .rack-controls { grid-template-columns: 1fr; }
+    body.charleston-active .controls-left .btn { flex: 1; min-height: 36px; }
+}
+
+@media (max-height: 700px) {
+    #charleston-overlay .modal-card { padding: 8px; gap: 6px; }
+    #charleston-overlay .char-instructions,
+    body.charleston-active .co-pilot-header { display: none; }
+    body.charleston-active .co-pilot-suggestions { padding: 4px; }
+    body.charleston-active .copilot-target-button { padding: 4px 8px; gap: 2px; }
+    body.charleston-active .seat-bottom { padding-top: 0; }
+}
+
+@media (max-width: 380px) {
+    body.charleston-active .game-header { padding-inline: 6px; }
+    body.charleston-active .game-info-badge { display: block; padding: 2px 4px; font-size: 0.65rem; }
+    body.charleston-active .header-right .btn { padding-inline: 5px; }
+}
+
+@media (max-width: 600px) and (max-height: 620px) {
+    body.charleston-active .game-board-felt { border-width: 4px; }
+    #charleston-overlay { padding: 4px 8px; }
+    #charleston-overlay .char-tile-selection-box { padding-block: 0; }
+    #charleston-overlay .char-selected-tiles-rack { min-height: 36px; }
+    #charleston-overlay .tile-placeholder { height: 34px; }
+    #charleston-overlay .btn { padding-block: 4px; }
+    body.charleston-active .seat-bottom { padding-bottom: max(6px, env(safe-area-inset-bottom, 0px)); }
+    body.charleston-active .controls-left .btn { padding-inline: 4px; }
+    body.charleston-active .copilot-role-row { min-height: 18px; padding-block: 2px; }
+    body.charleston-active .co-pilot-box { margin-bottom: 4px; }
 }
