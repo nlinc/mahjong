@@ -57,8 +57,9 @@ window.addEventListener('storage', (event) => {
         const roomId = event.key.replace('mahjong_room_', '');
         if (listeners[roomId]) {
             try {
-                const data = JSON.parse(event.newValue);
-                if (data) listeners[roomId](data);
+                // A queued storage event can predate a leave and resume.
+                const latest = localStorage.getItem(event.key);
+                if (latest === event.newValue) listeners[roomId](JSON.parse(latest));
             } catch (e) {
                 console.error("Failed to parse local room state:", e);
             }
@@ -146,8 +147,45 @@ export async function createRoom(roomId, hostName) {
     });
 }
 
-export async function joinRoom(roomId, playerName) {
-    const id = newPlayerId();
+// The public player ID is a short fingerprint, never the private reload proof.
+// This protects the normal client flow. Rooms remain code-trusted, without auth.
+export function newGuestTicket(roomId) {
+    return {
+        roomId,
+        firebase: useFirebase,
+        proof: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24))))
+    };
+}
+
+async function guestId(ticket) {
+    const bytes = new TextEncoder().encode(ticket.roomId + ':' + ticket.proof);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return btoa(String.fromCharCode(...new Uint8Array(digest, 0, 9)));
+}
+
+export async function resumeGuest(ticket) {
+    if (!/^[A-Z0-9]{5}$/.test(ticket?.roomId) || !/^[A-Za-z0-9+/]{32}$/.test(ticket.proof)) return null;
+    if (ticket.firebase !== useFirebase) throw new Error('Room connection changed.');
+    const id = await guestId(ticket);
+    const { roomId } = ticket;
+    let room;
+    if (useFirebase) {
+        // A cached offline roster cannot confirm that this seat is still human.
+        const { doc, getDocFromServer } = await import("https://www.gstatic.com/firebasejs/10.9.0/firebase-firestore.js");
+        const snapshot = await getDocFromServer(doc(db, 'rooms', roomId));
+        if (snapshot.exists()) room = decodeRoom(snapshot.data());
+    } else {
+        room = JSON.parse(localStorage.getItem('mahjong_room_' + roomId));
+    }
+    if (room?.roomId !== roomId) return null;
+    const matches = room.players.filter(player => player.id === id);
+    const player = matches[0];
+    if (matches.length !== 1 || player.isBot || !player.active || room.players[player.seat] !== player) return null;
+    return { room, player };
+}
+
+export async function joinRoom(roomId, playerName, ticket = null) {
+    const id = ticket ? await guestId(ticket) : newPlayerId();
     return writeRoom(roomId, room => {
         if (!room) throw new Error("Room not found.");
         if (room.status !== 'lobby') throw new Error("Game has already started.");
@@ -162,17 +200,15 @@ export async function subscribeToRoom(roomId, callback) {
     if (useFirebase) {
         const { doc, onSnapshot } = await import("https://www.gstatic.com/firebasejs/10.9.0/firebase-firestore.js");
         const unsub = onSnapshot(doc(db, 'rooms', roomId), (docSnap) => {
-            if (docSnap.exists()) {
-                callback(decodeRoom(docSnap.data()));
-            }
+            if (!docSnap.metadata.fromCache) callback(docSnap.exists() ? decodeRoom(docSnap.data()) : null);
         });
         return unsub;
     } else {
         listeners[roomId] = callback;
         const raw = localStorage.getItem(`mahjong_room_${roomId}`);
-        if (raw) callback(JSON.parse(raw));
+        callback(JSON.parse(raw));
         return () => {
-            delete listeners[roomId];
+            if (listeners[roomId] === callback) delete listeners[roomId];
         };
     }
 }
@@ -208,9 +244,15 @@ async function writeRoom(roomId, transform) {
     return navigator.locks ? navigator.locks.request(key, write) : write();
 }
 
-export async function mutateRoom(roomId, transform) {
+export async function mutateRoom(roomId, transform, membership) {
     return writeRoom(roomId, room => {
         if (!room) throw new Error("Room not found.");
+        if (membership) {
+            const player = room.players[membership.playerIndex];
+            if (!player || player.id !== membership.playerId || player.isBot || !player.active) {
+                throw new Error('Your seat is no longer available.');
+            }
+        }
         const result = transform(room);
         if (!result) throw new Error("Room action was rejected.");
         if (result.gameState) result.gameState.lastActionTime = Date.now();

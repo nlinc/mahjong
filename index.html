@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>American Mahjong PWA</title>
-    <link rel="stylesheet" href="style.css?v=26">
+    <link rel="stylesheet" href="style.css?v=27">
     <link rel="manifest" href="manifest.json">
     <link rel="apple-touch-icon" href="icon-192.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -43,7 +43,11 @@
 
                 <div id="multiplayer-panels" class="hidden">
                     <hr class="divider">
-                    <div class="join-create-row">
+                    <div id="resume-panel" class="mode-select hidden">
+                        <button id="btn-resume-room" class="btn btn-primary" type="button">Resume your seat</button>
+                        <button id="btn-leave-saved-room" class="btn btn-outline" type="button">Leave this room</button>
+                    </div>
+                    <div id="room-options" class="join-create-row">
                         <div class="panel-box">
                             <h3>Create Game</h3>
                             <button id="btn-create-room" class="btn btn-accent">Start New Room</button>
@@ -193,6 +197,47 @@
                 <!-- Active HUD Notification Toast -->
                 <div id="game-toast" class="hud-toast hidden">Message Toast</div>
 
+                <!-- Charleston pass controls -->
+                <div id="charleston-overlay" class="overlay hidden">
+                    <div class="modal-card glass">
+                        <div class="modal-header">
+                            <h2>The Charleston</h2>
+                            <span class="step-badge" id="char-step-title">First Pass: Right</span>
+                        </div>
+                        <div class="modal-body">
+                            <p class="char-instructions" id="char-instructions">Select 3 tiles from your rack to pass to the player on your right.</p>
+
+                            <div class="char-tile-selection-box">
+                                <p>Selected Tiles (<span id="char-select-count">0</span>/3):</p>
+                                <div class="char-selected-tiles-rack" id="char-selected-tiles-container">
+                                    <!-- Selected items show here -->
+                                    <div class="tile-placeholder">Select 3</div>
+                                    <div class="tile-placeholder">Select 3</div>
+                                    <div class="tile-placeholder">Select 3</div>
+                                </div>
+                            </div>
+
+                            <!-- Blind pass toggle during specific steps -->
+                            <div id="blind-pass-controls" class="blind-pass-box hidden">
+                                <p class="small-text">Blind Pass Available: You can pass up to 3 tiles from the incoming pass without looking at them.</p>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="chk-use-blind-pass">
+                                    <span class="slider-round"></span> Enable Blind Pass
+                                </label>
+                                <div class="input-group blind-count-group hidden">
+                                    <label for="num-blind-count">Tiles to pass blindly:</label>
+                                    <input type="number" id="num-blind-count" min="1" max="3" value="1">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button id="btn-charleston-confirm" class="btn btn-primary" disabled>Confirm Pass</button>
+                            <!-- Stop second Charleston option -->
+                            <button id="btn-charleston-stop" class="btn btn-outline hidden">Stop Charleston</button>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Player Rack (Bottom - Player 1) -->
                 <div class="player-seat seat-bottom" id="seat-bottom">
                     <!-- Meld area for our exposure -->
@@ -244,47 +289,6 @@
                 </div>
             </main>
         </section>
-
-        <!-- CHARLESTON INTERACTIVE WIZARD OVERLAY -->
-        <div id="charleston-overlay" class="overlay hidden">
-            <div class="modal-card glass">
-                <div class="modal-header">
-                    <h2>The Charleston</h2>
-                    <span class="step-badge" id="char-step-title">First Pass: Right</span>
-                </div>
-                <div class="modal-body">
-                    <p class="char-instructions" id="char-instructions">Select 3 tiles from your rack to pass to the player on your right.</p>
-                    
-                    <div class="char-tile-selection-box">
-                        <p>Selected Tiles (<span id="char-select-count">0</span>/3):</p>
-                        <div class="char-selected-tiles-rack" id="char-selected-tiles-container">
-                            <!-- Selected items show here -->
-                            <div class="tile-placeholder">Select 3</div>
-                            <div class="tile-placeholder">Select 3</div>
-                            <div class="tile-placeholder">Select 3</div>
-                        </div>
-                    </div>
-
-                    <!-- Blind pass toggle during specific steps -->
-                    <div id="blind-pass-controls" class="blind-pass-box hidden">
-                        <p class="small-text">Blind Pass Available: You can pass up to 3 tiles from the incoming pass without looking at them.</p>
-                        <label class="toggle-switch">
-                            <input type="checkbox" id="chk-use-blind-pass">
-                            <span class="slider-round"></span> Enable Blind Pass
-                        </label>
-                        <div class="input-group blind-count-group hidden">
-                            <label for="num-blind-count">Tiles to pass blindly:</label>
-                            <input type="number" id="num-blind-count" min="1" max="3" value="1">
-                        </div>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button id="btn-charleston-confirm" class="btn btn-primary" disabled>Confirm Pass</button>
-                    <!-- Stop second Charleston option -->
-                    <button id="btn-charleston-stop" class="btn btn-outline hidden">Stop Charleston</button>
-                </div>
-            </div>
-        </div>
 
         <!-- NMJL CARD VIEWER OVERLAY -->
         <div id="card-overlay" class="overlay hidden">
@@ -401,6 +405,6 @@
     </div>
 
     <!-- Scripts -->
-    <script type="module" src="js/app.js?v=26"></script>
+    <script type="module" src="js/app.js?v=28"></script>
 </body>
 </html>

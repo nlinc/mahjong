@@ -1,18 +1,18 @@
-const CACHE_NAME = 'mahjong-pwa-v35';
+const CACHE_NAME = 'mahjong-pwa-v37';
 const CACHE_PREFIX = 'mahjong-pwa-';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=26',
+  './style.css?v=27',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
   './js/engine.js?v=14',
   './js/practice-card.js?v=1',
   './js/bot.js?v=14',
-  './js/ui.js?v=23',
-  './js/firebase.js?v=11',
-  './js/app.js?v=26'
+  './js/ui.js?v=24',
+  './js/firebase.js?v=12',
+  './js/app.js?v=28'
 ];
 
 self.addEventListener('install', (event) => {

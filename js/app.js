@@ -12,10 +12,11 @@ import {
     getTileChar, renderCoPilotSuggestions, clearCoPilotGuidance, resetCoPilotTarget,
     hasPinnedCoPilotTarget,
     renderRoundResult, showCardPattern
-} from './ui.js?v=23';
+} from './ui.js?v=24';
 import {
-    createRoom, joinRoom, subscribeToRoom, mutateRoom, leaveRoom, initFirebase
-} from './firebase.js?v=11';
+    createRoom, joinRoom, newGuestTicket, resumeGuest, isFirebaseConnected,
+    subscribeToRoom, mutateRoom as writeRoom, leaveRoom, initFirebase
+} from './firebase.js?v=12';
 
 const appState = {
     mode: 'solo',
@@ -47,6 +48,10 @@ let charlestonPassPending = false;
 let botTimer = null;
 let drawingRoomTile = false;
 
+const guestKey = 'mahjong-guest';
+let guestTicket = null;
+let releaseSeat = null;
+let subscriptionVersion = 0;
 const firebaseReady = initFirebase();
 initApp();
 
@@ -140,7 +145,11 @@ function setupUIEvents() {
     elements.btnCharlestonStop.addEventListener('click', finishCharlestonEarly);
 
     const roomParam = new URLSearchParams(window.location.search).get('room');
-    if (roomParam) {
+    guestTicket = reloadTicket();
+    if (guestTicket) {
+        elements.btnMultiplayerLobby.click();
+        offerGuestRecovery();
+    } else if (roomParam) {
         elements.btnMultiplayerLobby.click();
         elements.inputRoomId.value = roomParam.toUpperCase();
         showLobbyMessage(`Room ${roomParam.toUpperCase()} is ready. Enter your name, then confirm to join.`);
@@ -160,6 +169,10 @@ function closeMultiplayerPanel() {
 }
 
 function startSoloGame() {
+    clearTimeout(botTimer);
+    myCharlestonSelections = [];
+    charlestonPassPending = false;
+    elements.gameToast.classList.add('hidden');
     resetCoPilotTarget();
     appState.mode = 'solo';
     appState.roomId = null;
@@ -415,12 +428,24 @@ function renderCharleston() {
         },
         handleConfirmCharlestonPass
     );
+    elements.claimConsole.classList.add('hidden');
+    updateActionButtons();
+    const prompts = [
+        'Choose 3 tiles. Jokers stay on your rack.',
+        'Choose 2 more tiles.',
+        'Choose 1 more tile.',
+        'Confirm your pass or change your selection.'
+    ];
+    elements.turnInstruction.textContent = charlestonPassPending ? 'Submitting your pass…'
+        : alreadySubmitted ? 'Pass sent. Waiting for the other players.'
+        : prompts[myCharlestonSelections.length];
+    if (alreadySubmitted) elements.charInstructions.textContent = 'Your tiles have been submitted.';
     elements.btnCharlestonConfirm.disabled = charlestonPassPending || alreadySubmitted || myCharlestonSelections.length !== 3;
     elements.btnCharlestonConfirm.textContent = charlestonPassPending
         ? 'Submitting…'
         : alreadySubmitted ? 'Waiting for players…' : 'Confirm Pass';
     elements.btnCharlestonStop.classList.toggle('hidden', appState.charlestonStep !== 3);
-    elements.btnCharlestonStop.textContent = 'Skip Optional Second Charleston';
+    elements.btnCharlestonStop.textContent = 'Skip second Charleston';
     updateRackUI();
 }
 
@@ -877,12 +902,118 @@ function renderRoomShare(roomCode, message = '') {
     elements.roomShareMessage.textContent = message;
 }
 
+// A newly opened tab can inherit sessionStorage from its opener. Only offer
+// recovery on reload, and hold an exclusive lock for the live membership.
+function reloadTicket() {
+    try {
+        if (performance.getEntriesByType('navigation')[0]?.type === 'reload' && navigator.locks && crypto.subtle) {
+            const ticket = JSON.parse(sessionStorage.getItem(guestKey));
+            if (/^[A-Z0-9]{5}$/.test(ticket?.roomId)) return ticket;
+        }
+        sessionStorage.removeItem(guestKey);
+    } catch { /* Storage unavailable. Joining normally still works. */ }
+    return null;
+}
+
+function offerGuestRecovery() {
+    elements.roomOptions.classList.add('hidden');
+    elements.resumePanel.classList.remove('hidden');
+    elements.btnResumeRoom.textContent = 'Resume your seat in ' + guestTicket.roomId;
+    elements.btnResumeRoom.onclick = () => handleResume(guestTicket);
+    elements.btnLeaveSavedRoom.onclick = () => handleResume(guestTicket, true);
+    elements.btnResumeRoom.focus();
+}
+
+function forgetGuest() {
+    guestTicket = null;
+    try { sessionStorage.removeItem(guestKey); } catch { /* Storage unavailable. */ }
+    releaseSeat?.();
+    releaseSeat = null;
+    elements.resumePanel.classList.add('hidden');
+    elements.roomOptions.classList.remove('hidden');
+    elements.btnResumeRoom.onclick = null;
+    elements.btnLeaveSavedRoom.onclick = null;
+    elements.lobbyMessage.classList.add('hidden');
+}
+
+function holdSeat(id) {
+    return new Promise((resolve, reject) => {
+        navigator.locks.request('mahjong-guest-' + id, { ifAvailable: true }, lock => {
+            if (!lock) return resolve(false);
+            return new Promise(release => {
+                releaseSeat = release;
+                resolve(true);
+            });
+        }).catch(reject);
+    });
+}
+
+async function handleResume(ticket, leave = false) {
+    const controls = [elements.btnResumeRoom, elements.btnLeaveSavedRoom, elements.btnBackToSolo];
+    if (elements.btnResumeRoom.disabled) return;
+    controls.forEach(button => { button.disabled = true; });
+    showLobbyMessage('Checking your seat…');
+    try {
+        await firebaseReady;
+        const match = await resumeGuest(ticket);
+        if (!match) {
+            forgetGuest();
+            showLobbyMessage('Your seat is no longer available. Ask the host for a new game.', 'error');
+            return;
+        }
+        if (!releaseSeat && !await holdSeat(match.player.id)) {
+            forgetGuest();
+            showLobbyMessage('This seat is open in another tab. Return there to play.', 'error');
+            return;
+        }
+        if (leave) {
+            appState.roomId = ticket.roomId;
+            appState.playerId = match.player.id;
+            await handleLeaveLobby();
+            return;
+        }
+        await enterGuestRoom(match.room, match.player);
+    } catch {
+        appState.roomId = null;
+        appState.playerId = null;
+        switchScreen(elements.lobbyScreen);
+        showLobbyMessage(ticket.firebase !== isFirebaseConnected()
+            ? 'Room connection changed. Reconnect and reload this tab to check your seat.'
+            : 'Could not check your seat. Reconnect and try again.', 'error');
+    } finally {
+        controls.forEach(button => { button.disabled = false; });
+    }
+}
+
+async function enterGuestRoom(room, player) {
+    appState.mode = 'multi';
+    appState.roomId = room.roomId;
+    appState.playerId = player.id;
+    appState.playerName = player.name;
+    renderRoomShare(room.roomId);
+    switchScreen(elements.roomLobbyScreen);
+    handleRoomStateUpdate(room);
+    await subscribeToCurrentRoom(room.roomId);
+}
+
+// Recheck membership on every transaction retry, even if a roster update
+// has not reached this tab yet.
+function mutateRoom(roomId, transform) {
+    const { playerId, playerIndex } = appState;
+    return writeRoom(roomId, room => {
+        if (appState.playerId !== playerId || appState.roomId !== roomId) throw new Error('You left this room.');
+        return transform(room);
+    }, { playerId, playerIndex });
+}
+
 async function subscribeToCurrentRoom(roomCode) {
     const playerId = appState.playerId;
+    const version = ++subscriptionVersion;
+    const current = () => version === subscriptionVersion && appState.playerId === playerId;
     const unsubscribe = await subscribeToRoom(roomCode, room => {
-        if (appState.playerId === playerId) handleRoomStateUpdate(room);
+        if (current()) handleRoomStateUpdate(room);
     });
-    if (appState.playerId === playerId) appState.unsubscribe = unsubscribe;
+    if (current()) appState.unsubscribe = unsubscribe;
     else unsubscribe();
 }
 
@@ -922,6 +1053,7 @@ async function handleCreateRoom() {
 }
 
 async function handleJoinRoom() {
+    if (elements.btnJoinRoom.disabled || !elements.resumePanel.classList.contains('hidden')) return;
     const roomCode = elements.inputRoomId.value.trim().toUpperCase();
     const playerName = elements.inputPlayerName.value.trim();
     if (!playerName) return showLobbyMessage('Enter your name before joining.', 'error');
@@ -929,22 +1061,29 @@ async function handleJoinRoom() {
     appState.mode = 'multi';
     appState.playerName = playerName.slice(0, 20);
     appState.roomId = roomCode;
+    elements.btnCreateRoom.disabled = true;
+    elements.btnBackToSolo.disabled = true;
     elements.btnJoinRoom.disabled = true;
     elements.btnJoinRoom.textContent = 'Joining…';
     showLobbyMessage(`Looking for room ${roomCode}…`);
     try {
         await firebaseReady;
-        const room = await joinRoom(roomCode, appState.playerName);
+        const ticket = navigator.locks && crypto.subtle ? newGuestTicket(roomCode) : null;
+        const room = await joinRoom(roomCode, appState.playerName, ticket);
         const playerId = room.players.at(-1).id;
         if (appState.roomId !== roomCode) {
             await leaveRoom(roomCode, playerId, handleBotTakeover).catch(() => {});
             return;
         }
-        appState.playerId = playerId;
-        renderRoomShare(roomCode);
-        switchScreen(elements.roomLobbyScreen);
-        handleRoomStateUpdate(room);
-        await subscribeToCurrentRoom(roomCode);
+        if (ticket) {
+            try {
+                if (await holdSeat(playerId)) {
+                    guestTicket = ticket;
+                    sessionStorage.setItem(guestKey, JSON.stringify(ticket));
+                }
+            } catch { /* A storage or lock restriction must not strand a successful join. */ }
+        }
+        await enterGuestRoom(room, room.players.at(-1));
     } catch (error) {
         if (appState.roomId !== roomCode) return;
         appState.roomId = null;
@@ -954,6 +1093,8 @@ async function handleJoinRoom() {
             : error.message || 'Could not join room. Check the code and try again.';
         showLobbyMessage(message, 'error');
     } finally {
+        elements.btnCreateRoom.disabled = false;
+        elements.btnBackToSolo.disabled = false;
         elements.btnJoinRoom.disabled = false;
         elements.btnJoinRoom.textContent = 'Confirm & Join';
     }
@@ -966,8 +1107,14 @@ function generateRoomCode() {
 }
 
 function handleRoomStateUpdate(room) {
-    const seat = room.players.findIndex(player => player.id === appState.playerId && !player.isBot);
-    if (seat < 0) return;
+    const seat = room?.players.findIndex(player => player.id === appState.playerId && player.active && !player.isBot) ?? -1;
+    if (seat < 0) {
+        appState.playerId = null; // Never leave a replacement membership.
+        exitToMainLobby();
+        elements.btnMultiplayerLobby.click();
+        showLobbyMessage('Your seat is no longer available.', 'error');
+        return;
+    }
     appState.playerIndex = seat;
     appState.players = room.players;
     renderLobby(room);
@@ -1066,6 +1213,7 @@ async function handleStartGame() {
 }
 
 async function handleLeaveLobby() {
+    subscriptionVersion++;
     clearTimeout(botTimer);
     if (appState.unsubscribe) appState.unsubscribe();
     appState.unsubscribe = null;
@@ -1079,15 +1227,26 @@ async function handleLeaveLobby() {
     elements.menuOverlay.classList.add('hidden');
     closeMultiplayerPanel();
     switchScreen(elements.lobbyScreen);
-    if (roomId && playerId) {
-        try {
-            await leaveRoom(roomId, playerId, handleBotTakeover);
-        } catch {
-            if (!appState.roomId && elements.lobbyScreen.classList.contains('active')) {
-                elements.btnMultiplayerLobby.click();
-                showLobbyMessage('Could not confirm your exit. Your seat may still be in the room.', 'error');
-            }
+    // Keep the proof and lock while leave is unconfirmed. A retry must
+    // check the current room again, including after a lost acknowledgement.
+    elements.btnMultiplayerLobby.disabled = true;
+    try {
+        if (roomId && playerId) await leaveRoom(roomId, playerId, handleBotTakeover);
+        forgetGuest();
+    } catch {
+        const inLobby = elements.lobbyScreen.classList.contains('active');
+        if (inLobby) {
+            elements.btnMultiplayerLobby.disabled = false;
+            elements.btnMultiplayerLobby.click();
         }
+        if (guestTicket) offerGuestRecovery();
+        if (inLobby) {
+            showLobbyMessage(guestTicket
+                ? 'Could not confirm your exit. Reconnect to resume or try leaving again.'
+                : 'Could not confirm your exit. Your seat may still be in the room.', 'error');
+        }
+    } finally {
+        elements.btnMultiplayerLobby.disabled = false;
     }
 }
 
