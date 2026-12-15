@@ -145,7 +145,8 @@ If you add a `package.json` for any reason, wire `node check.mjs` up as
   to the `elements` registry in `js/ui.js` too, or `check.mjs` fails. Changing
   a cached file's contents means bumping its `?v=N` at the importing reference
   (`index.html` or its parent module), the matching entry in `sw.js`, and
-  `CACHE_NAME`.
+  `CACHE_NAME`. Match the update banner’s `data-cache-version` in `index.html`
+  to the number in `CACHE_NAME` so the page can recognize its own worker.
 - **Firestore rules must match `js/firebase.js`'s room shape.** `gameState`
   is an allow-listed key set in `firestore.rules` — adding a new field to the
   room's `gameState` in code requires adding it to `validRoom()`'s
